@@ -1,0 +1,13 @@
+# Lokale Umgebung
+.env
+.env.local
+
+# Build-Artefakte
+dist
+node_modules
+tsconfig.tsbuildinfo
+
+# Editor
+.DS_Store
+*.suo
+*.user
