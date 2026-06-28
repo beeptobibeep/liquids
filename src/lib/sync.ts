@@ -10,7 +10,7 @@
 //   - Fehler in einer Tabelle blockieren nicht mehr den Sync der anderen
 //   - Null-Timestamps werden vor Push automatisch ergänzt (kein NOT NULL Fehler)
 
-import { db } from "../db/db";
+import { db, repairLocalSyncState } from "../db/db";
 import { supabase } from "./supabase";
 
 export interface SyncResult {
@@ -57,9 +57,22 @@ export async function syncNow(userId: string): Promise<SyncResult> {
   const warnings: string[] = [];
 
   try {
+    // stable-hotfix-sync: VOR jedem Sync alte, kaputte QuickButton-Sync-/Outbox-Reste
+    // bereinigen (Dexie + localStorage), damit kein quick_buttons-Upsert mit
+    // updated_at=null mehr entstehen kann. Idempotent, blockiert nie.
+    await repairLocalSyncState();
+
+    // Defensiver Guard: quick_buttons darf NIE in der Sync-Liste auftauchen.
+    // (SYNC_TABLES enthält bewusst nur drink_events, brew_events, inventory,
+    //  prepared_brews — siehe oben.) Falls je etwas Quick-Button-artiges
+    //  hineingerät, würde es hier herausgefiltert statt gepusht zu werden.
+    const syncTables = SYNC_TABLES.filter(
+      (t) => !/quick/i.test(t.store) && !/quick/i.test(t.remote)
+    );
+
     // ---- 1. CLAIM ----
     // Nur aktive Sync-Tabellen claimen (nicht loose_teas, bagTeas, quickButtons)
-    for (const t of SYNC_TABLES) {
+    for (const t of syncTables) {
       await db.table(t.store)
         .filter((r: { user_id?: string }) => !r.user_id || r.user_id === "local")
         .modify({ user_id: userId, sync_status: "dirty" });
@@ -73,7 +86,7 @@ export async function syncNow(userId: string): Promise<SyncResult> {
     // das ist ab v0.15.0 kein Problem mehr.
 
     // ---- 2. PUSH (SyncMeta-Tabellen) ----
-    for (const t of SYNC_TABLES) {
+    for (const t of syncTables) {
       try {
         const dirty = await db.table(t.store)
           .filter((r: { sync_status?: string }) => r.sync_status === "dirty")
@@ -157,7 +170,7 @@ export async function syncNow(userId: string): Promise<SyncResult> {
     }
 
     // ---- 3. PULL ----
-    for (const t of SYNC_TABLES) {
+    for (const t of syncTables) {
       try {
         const { data, error } = await supabase.from(t.remote).select("*");
         if (error) {

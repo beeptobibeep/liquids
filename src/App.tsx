@@ -4,7 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState } from "react";
 import { Icon } from "./components/Icon";
 import { ProgressBar } from "./components/Ui";
-import { db, getSettings } from "./db/db";
+import { db, getSettings, repairLocalSyncState } from "./db/db";
 import { isActive } from "./db/repository";
 import { useCurrentUser } from "./lib/auth";
 import { autoSyncNow, onSyncState, setSyncUser, SyncState } from "./lib/sync";
@@ -19,7 +19,7 @@ import { Trinkprotokoll } from "./views/Trinkprotokoll";
 
 type ViewKey = "dashboard" | "vorraete" | "protokoll" | "bruehen" | "statistik" | "einstellungen";
 
-const APP_VERSION = "v0.15.1";
+const APP_VERSION = "v0.15.1-hotfix-sync";
 
 const SYNC_LABEL: Record<SyncState, string> = {
   idle: "",
@@ -70,6 +70,9 @@ export default function App() {
 
   useEffect(() => {
     getSettings();
+    // stable-hotfix-sync: einmalige defensive Bereinigung alter QuickButton-
+    // Sync-/Outbox-Reste beim App-Start (idempotent, blockiert nie).
+    void repairLocalSyncState();
     return onSyncState((s) => setSyncState(s));
   }, []);
 

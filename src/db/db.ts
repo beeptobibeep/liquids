@@ -113,10 +113,93 @@ export class LiquidsDB extends Dexie {
         }
       }
     });
+    // v9 (stable-hotfix-sync): QuickButtons endgültig aus jeglichem Sync nehmen.
+    //   QuickButtons sind gerätelokal. Alt-Datensätze aus früheren Bundles tragen
+    //   noch sync_status="dirty"/user_id und teils updated_at=null. Solche Reste
+    //   führten zur Supabase-NOT-NULL-Verletzung in quick_buttons.updated_at.
+    //   Diese Migration entfernt die Sync-Metadaten dauerhaft und setzt lokale
+    //   Zeitstempel defensiv. Es werden KEINE anderen Stores berührt.
+    this.version(9).stores({
+      quickButtons: "id, state, position"
+    }).upgrade(async tx => {
+      const now = new Date().toISOString();
+      const qbs = await tx.table("quickButtons").toArray();
+      for (const qb of qbs) {
+        const rec = qb as Record<string, unknown>;
+        const updated = (rec.updated_at as string) || (rec.created_at as string) || now;
+        const created = (rec.created_at as string) || updated;
+        delete rec.sync_status;
+        delete rec.user_id;
+        delete rec.deleted_at;
+        rec.updated_at = updated;
+        rec.created_at = created;
+        await tx.table("quickButtons").put(rec);
+      }
+    });
   }
 }
 
 export const db = new LiquidsDB();
+
+// ============================================================
+// Defensive Sync-Reparatur (stable-hotfix-sync) — idempotent.
+// Läuft beim App-Start UND vor jedem Sync. Entfernt alte, kaputte
+// QuickButton-Sync-/Outbox-Reste, damit kein Bundle je wieder einen
+// quick_buttons-Upsert mit updated_at=null auslöst.
+//
+// GARANTIE: Es werden ausschließlich QuickButton-bezogene Artefakte
+// angefasst. DrinkEvents, Brews, Inventory, Settings, PreparedBrews und
+// Stammdaten bleiben unberührt.
+// ============================================================
+export async function repairLocalSyncState(): Promise<void> {
+  // 1) IndexedDB: QuickButtons gerätelokal halten — Sync-Metadaten strippen,
+  //    updated_at defensiv = updated_at || created_at || now.
+  try {
+    const now = nowIso();
+    const qbs = await db.quickButtons.toArray();
+    for (const qb of qbs) {
+      const rec = qb as unknown as Record<string, unknown>;
+      const hadSyncMeta = "sync_status" in rec || "user_id" in rec || "deleted_at" in rec;
+      const fixedUpdated = (rec.updated_at as string) || (rec.created_at as string) || now;
+      const fixedCreated = (rec.created_at as string) || fixedUpdated;
+      const needsTime = rec.updated_at !== fixedUpdated || rec.created_at !== fixedCreated;
+      if (hadSyncMeta || needsTime) {
+        delete rec.sync_status;
+        delete rec.user_id;
+        delete rec.deleted_at;
+        rec.updated_at = fixedUpdated;
+        rec.created_at = fixedCreated;
+        await db.quickButtons.put(rec as unknown as QuickButton);
+      }
+    }
+  } catch {
+    // Reparatur darf App-Start/Sync niemals blockieren.
+  }
+
+  // 2) localStorage: alte Pending-/Outbox-/Syncqueue-Jobs eines früheren
+  //    Bundles, die auf Quick Buttons zeigen, entfernen. Konservativ — nur
+  //    Queue-artige Keys mit QuickButton-Bezug oder kaputte Payloads
+  //    (quick_buttons + updated_at:null). Auth-Token/Settings bleiben unberührt.
+  try {
+    const QB = /quick[\s_:-]?buttons?/i;
+    const QUEUE = /(outbox|pending|sync[\s_-]?queue|mutation|dirty)/i;
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      const val = localStorage.getItem(key) ?? "";
+      const valHasQB = QB.test(val);
+      const looksQueue = QUEUE.test(key) || QUEUE.test(val);
+      const brokenTs = valHasQB && /"updated_at"\s*:\s*null/i.test(val);
+      if ((QB.test(key) && looksQueue) || (looksQueue && valHasQB) || brokenTs) {
+        toRemove.push(key);
+      }
+    }
+    for (const k of toRemove) localStorage.removeItem(k);
+  } catch {
+    // ignorieren
+  }
+}
 
 // ============================================================
 // ID-Generator
