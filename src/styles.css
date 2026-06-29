@@ -3,41 +3,93 @@
 /* ===== TOKENS ===== */
 :root,
 [data-theme="dark"] {
-  --bg: #0f1117;
-  --surface: #1a1d27;
-  --card: #1e2130;
-  --border: rgba(255,255,255,0.08);
+  --bg: #101216;
+  /* Panels sind jetzt leicht transluzent + heller als zuvor (Glas-Material) */
+  --surface: rgba(26,29,37,0.72);
+  --surface-solid: #1a1d27;
+  --card: rgba(38,42,55,0.55);
+  --card-hover: rgba(46,51,66,0.62);
+  --border: rgba(255,255,255,0.09);
+  --hairline: rgba(255,255,255,0.06);
+  /* Neutraler, materialhafter Chip-Hintergrund für Icon-Container */
+  --chip-bg: rgba(255,255,255,0.05);
   --text: #e8eaf0;
   --muted: rgba(232,234,240,0.45);
-  --accent: #3ff5b0;
-  --accent-bg: rgba(63,245,176,0.10);
+  /* Akzente entschärft: gedämpftes Celadon statt Neon-Mint, Schiefer statt SaaS-Blau */
+  --accent: #74c2a4;
+  --accent-bg: rgba(116,194,164,0.09);
   --danger: #e55;
-  --tint-blue: #4aa3df;
-  --tint-blue-bg: rgba(74,163,223,0.12);
-  --tint-purple: #9b59b6;
-  --tint-purple-bg: rgba(155,89,182,0.12);
-  --tint-gold: #f0b429;
-  --tint-gold-bg: rgba(240,180,41,0.12);
+  --tint-blue: #6f8fa0;
+  --tint-blue-bg: rgba(111,143,160,0.10);
+  --tint-purple: #94849c;
+  --tint-purple-bg: rgba(148,132,156,0.10);
+  --tint-gold: #c2a368;
+  --tint-gold-bg: rgba(194,163,104,0.10);
+  --tint-coffee: #9c7b5f;
+  --tint-coffee-bg: rgba(156,123,95,0.10);
+
+  /* Material- / Atmosphäre-Tokens */
+  --glass-blur: 16px;
+  --glass-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  --glass-highlight: inset 0 1px 0 rgba(255,255,255,0.06);
+  --grain-opacity: 0.10;
+  /* Tiefer, rauchiger Graphit-Verlauf statt glatter Fläche */
+  --bg-gradient:
+    radial-gradient(125% 90% at 50% -20%, rgba(255,255,255,0.05), transparent 55%),
+    radial-gradient(100% 100% at 100% 115%, rgba(0,0,0,0.45), transparent 60%),
+    linear-gradient(165deg, #191c22 0%, #121419 45%, #0c0d11 100%);
+
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --bg: #f5f6fa;
-  --surface: #ffffff;
-  --card: #ffffff;
-  --border: rgba(0,0,0,0.08);
-  --text: #1a1d27;
-  --muted: rgba(26,29,39,0.45);
-  --accent: #0d7c52;
-  --accent-bg: rgba(13,124,82,0.08);
+  /* Warm-neutrales Leinen statt klinischem Weiß */
+  --bg: #ecebe5;
+  --surface: rgba(255,255,255,0.72);
+  --surface-solid: #ffffff;
+  --card: rgba(255,255,255,0.62);
+  --card-hover: rgba(255,255,255,0.80);
+  --border: rgba(40,38,34,0.10);
+  --hairline: rgba(40,38,34,0.07);
+  --chip-bg: rgba(40,38,34,0.055);
+  --text: #1f2128;
+  --muted: rgba(31,33,40,0.5);
+  --accent: #2f7d5b;
+  --accent-bg: rgba(47,125,91,0.08);
   --danger: #c0392b;
-  --tint-blue: #2980b9;
-  --tint-blue-bg: rgba(41,128,185,0.08);
-  --tint-purple: #7d3c98;
-  --tint-purple-bg: rgba(125,60,152,0.08);
-  --tint-gold: #d68910;
-  --tint-gold-bg: rgba(214,137,16,0.08);
+  --tint-blue: #5a7a8a;
+  --tint-blue-bg: rgba(90,122,138,0.10);
+  --tint-purple: #7a6286;
+  --tint-purple-bg: rgba(122,98,134,0.10);
+  --tint-gold: #b0823b;
+  --tint-gold-bg: rgba(176,130,59,0.10);
+  --tint-coffee: #8a6a4a;
+  --tint-coffee-bg: rgba(138,106,74,0.10);
+
+  --glass-blur: 16px;
+  --glass-shadow: 0 10px 28px rgba(70,62,50,0.12);
+  --glass-highlight: inset 0 1px 0 rgba(255,255,255,0.55);
+  --grain-opacity: 0.05;
+  --bg-gradient:
+    radial-gradient(125% 90% at 50% -10%, rgba(255,255,255,0.7), transparent 55%),
+    radial-gradient(110% 110% at 100% 115%, rgba(150,140,125,0.18), transparent 60%),
+    linear-gradient(165deg, #f4f2ec 0%, #ecebe4 50%, #e4e2da 100%);
+
   color-scheme: light;
+}
+
+/* Fallback ohne backdrop-filter: Panels werden deckender, damit Text lesbar bleibt */
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  :root, [data-theme="dark"] {
+    --surface: rgba(26,29,37,0.96);
+    --card: rgba(38,42,55,0.94);
+    --card-hover: rgba(46,51,66,0.96);
+  }
+  [data-theme="light"] {
+    --surface: rgba(255,255,255,0.97);
+    --card: rgba(255,255,255,0.95);
+    --card-hover: rgba(255,255,255,0.98);
+  }
 }
 
 /* ===== RESET ===== */
@@ -45,10 +97,25 @@
 html { font-size: 16px; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--bg-gradient);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--text);
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Feines, performantes Film-Grain (ein SVG-Tile, GPU-günstig) — liegt hinter dem Inhalt */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
 }
 
 /* ===== SHELL / LAYOUT ===== */
@@ -57,11 +124,15 @@ body {
   grid-template-columns: 220px 1fr;
   grid-template-rows: 1fr;
   min-height: 100vh;
+  position: relative;
+  z-index: 1;
 }
 
 .sidebar {
   background: var(--surface);
   border-right: 1px solid var(--border);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   display: flex;
   flex-direction: column;
   padding: 16px 0;
@@ -119,6 +190,8 @@ nav { flex: 1; }
   bottom: 0; left: 0; right: 0;
   background: var(--surface);
   border-top: 1px solid var(--border);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   z-index: 100;
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -150,6 +223,9 @@ nav { flex: 1; }
   border-radius: 12px;
   padding: 16px;
   margin-bottom: 12px;
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
 .card-head {
   display: flex; justify-content: space-between; align-items: center;
@@ -165,6 +241,14 @@ nav { flex: 1; }
 .stat-value { font-size: 1.4rem; font-weight: 700; }
 .stat-sub { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
 .stat-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; }
+
+/* Icon-Container neutral & materialhaft halten — Farbe ist nur kleiner Orientierungs-Akzent
+   im Glyph, keine schreiende Farbfläche. Überschreibt bunte Inline-Backgrounds zentral. */
+.stat-icon, .entry-icon {
+  background: var(--chip-bg) !important;
+  border: 1px solid var(--hairline);
+  filter: saturate(0.7);
+}
 
 /* ===== DASH GRID ===== */
 .dash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
@@ -213,11 +297,14 @@ nav { flex: 1; }
 .progress-fill { height: 100%; border-radius: 4px; transition: width 0.4s ease; }
 
 /* ===== BAR CHART ===== */
-.bar-chart { display: flex; align-items: flex-end; gap: 2px; height: 120px; padding: 0 4px; position: relative; overflow: hidden; }
-.bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
-.bar-fill { width: 100%; min-width: 2px; background: var(--accent); border-radius: 3px 3px 0 0; transition: height 0.4s ease; min-height: 2px; }
-.bar-label { font-size: 0.58rem; color: var(--muted); margin-top: 2px; }
-.bar-chart-goal { position: absolute; left: 0; right: 0; height: 1px; background: var(--tint-gold); opacity: 0.6; }
+/* Plot-Fläche: feste Höhe, eigener Stacking-Kontext. Balken werden hier unten ausgerichtet. */
+.chart-plot { position: relative; height: 120px; }
+.chart-bars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; padding: 0 4px; }
+.chart-bar { flex: 1; min-width: 2px; min-height: 2px; background: var(--accent); border-radius: 3px 3px 0 0; transition: height 0.4s ease; }
+.chart-goal { position: absolute; left: 0; right: 0; height: 1px; background: var(--tint-gold); opacity: 0.6; }
+/* Achsen-Zeile: separater Fluss, feste Höhe — spiegelt das Spaltenraster der Balken */
+.chart-axis { display: flex; gap: 2px; padding: 4px 4px 0; height: 20px; }
+.chart-axis-cell { flex: 1; min-width: 0; text-align: center; font-size: 0.58rem; line-height: 16px; color: var(--muted); white-space: nowrap; }
 .chart-footer { display: flex; gap: 20px; padding-top: 12px; }
 .chart-footer > div { display: flex; flex-direction: column; gap: 2px; }
 .chart-footer strong { font-size: 1rem; }
@@ -253,13 +340,17 @@ nav { flex: 1; }
 /* ===== MODAL ===== */
 .modal-overlay {
   position: fixed; inset: 0; z-index: 200;
-  background: rgba(0,0,0,0.6); display: flex;
+  background: rgba(0,0,0,0.5); display: flex;
   align-items: center; justify-content: center; padding: 16px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 .modal {
   background: var(--card); border-radius: 16px; border: 1px solid var(--border);
   width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+  box-shadow: 0 20px 60px rgba(0,0,0,0.5), var(--glass-highlight);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
 }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px 0; }
 .modal-head h2 { font-size: 1.1rem; font-weight: 600; }
@@ -279,13 +370,82 @@ nav { flex: 1; }
 .action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 20px; }
 .card.action {
   display: flex; align-items: center; gap: 12px;
-  cursor: pointer; text-align: left; background: none;
+  cursor: pointer; text-align: left; background: var(--card);
   border: 1px solid var(--border); padding: 14px;
   transition: border-color 0.15s, background 0.15s;
 }
 .card.action:hover { border-color: var(--accent); background: var(--accent-bg); }
-.card.action strong { display: block; font-size: 0.9rem; }
+.card.action strong { display: block; font-size: 0.9rem; color: var(--text); }
 .card.action small { display: block; color: var(--muted); font-size: 0.78rem; }
+
+/* ===== FUNKTIONS-FAMILIEN: weiche Kanten-Reflexe (edge glints) =====
+   Keine Rahmen, keine harten Ecken — kleine, geblurrte, unregelmäßige Licht-/Materialspuren
+   an den Kanten. Jede Familie hat eine eigene KANTE + einen eigenen REFLEX-CHARAKTER
+   (Position + Form/Anzahl unterscheidbar, nicht nur Farbton — wichtig bei Rot-Grün-Schwäche).
+   Titel & Flächen bleiben neutral, der Akzent ist nur eine leise Signatur. */
+.card.action { position: relative; }
+
+.tile--intake::before,  .tile--intake::after,
+.tile--brew::before,    .tile--brew::after,
+.tile--inventory::before,
+.tile--analytics::before, .tile--analytics::after,
+.tile--neutral::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-radius: 40px;
+  filter: blur(2.2px);
+}
+
+/* INTAKE — weicher Lichtstreif an der oberen Kante (links auslaufend) + kleiner Eckreflex */
+.tile--intake::before {
+  top: 2px; left: 11px; width: 44%; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--tint-blue) 38%, transparent);
+  opacity: 0.5;
+}
+.tile--intake::after {
+  top: 5px; left: 3px; width: 11px; height: 9px;
+  background: radial-gradient(closest-side, var(--tint-blue), transparent);
+  opacity: 0.42;
+}
+
+/* BREW — weicher Reflex oben rechts + zweite kleine Spur darunter (anderer Ort, zwei Spuren) */
+.tile--brew::before {
+  top: 4px; right: 9px; width: 32%; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--tint-coffee) 64%, transparent);
+  opacity: 0.5;
+}
+.tile--brew::after {
+  top: 15px; right: 5px; width: 8px; height: 7px;
+  background: radial-gradient(closest-side, var(--tint-coffee), transparent);
+  opacity: 0.4;
+}
+
+/* INVENTORY — vertikaler weicher Reflex an der linken Seite, unten (eigene Kante/Form) */
+.tile--inventory::before {
+  left: 3px; bottom: 13px; width: 3px; height: 42%;
+  background: linear-gradient(180deg, transparent, var(--accent) 50%, transparent);
+  opacity: 0.5;
+}
+
+/* ANALYTICS — zwei kleine unregelmäßige Glints an der unteren Kante (eigene Form) */
+.tile--analytics::before {
+  bottom: 3px; left: 15px; width: 17px; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--tint-gold), transparent);
+  opacity: 0.55;
+}
+.tile--analytics::after {
+  bottom: 5px; left: 40px; width: 9px; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--tint-gold), transparent);
+  opacity: 0.4;
+}
+
+/* NEUTRAL — sehr zarter neutraler Reflex links, keine Farbe */
+.tile--neutral::before {
+  left: 3px; top: 15px; width: 3px; height: 28%;
+  background: linear-gradient(180deg, transparent, var(--border), transparent);
+  opacity: 0.7;
+}
 
 /* ===== DAY SWITCH ===== */
 .day-switch { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; }
@@ -389,6 +549,9 @@ code { background: var(--border); border-radius: 4px; padding: 1px 5px; font-siz
   border-radius: 12px;
   transition: border-color 0.15s, background 0.15s, transform 0.1s;
   min-height: 56px;
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
 }
 .quick-tile:hover:not(:disabled) {
   border-color: var(--accent);
@@ -414,6 +577,7 @@ code { background: var(--border); border-radius: 4px; padding: 1px 5px; font-siz
   display: block;
   font-size: 0.88rem;
   font-weight: 600;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

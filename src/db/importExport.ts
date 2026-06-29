@@ -5,14 +5,18 @@
 //   3. liquids_web_backup_v1   – Web-App-Backup (legacy, < v0.13)
 //   4. liquids_web_backup_v2   – Web-App-Backup (v0.13+)
 //   5. liquids_web_backup_v3   – Web-App-Backup (v0.15+, enthält prepared_brews)
+//   6. liquids_web_backup_v4   – Web-App-Backup (v0.16+, enthält inventory_lots)
 //
 // v0.15.0: prepared_brews in Export/Import ergänzt.
 //          loose_teas/bag_teas werden beim Import noch geschrieben (Kompatibilität),
 //          aber nicht mehr als aktive Datenquellen der App genutzt.
+// v0.16:   inventory_lots (Einkaufs-Chargen) in Export/Import ergänzt. Export ist jetzt
+//          v4; v2/v3 ohne Lots bleiben voll importierbar. inventoryLots sind gerätelokal
+//          (kein Cloud-Sync — siehe SYNC_TABLES-TODO).
 
 import { db, getSettings, nowIso } from "./db";
 import { notifyChange } from "../lib/sync";
-import { BagTea, Brew, DrinkEvent, InventoryItem, LooseTea, PreparedBrew, QuickButton } from "../types";
+import { BagTea, Brew, DrinkEvent, InventoryItem, InventoryLot, LooseTea, PreparedBrew, QuickButton } from "../types";
 
 export interface ImportResult {
   ok: boolean;
@@ -58,6 +62,12 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
   }
   const obj = data as Record<string, unknown>;
 
+  // Web-App-Backups tragen ein explizites `format`-Feld. Die heuristische Desktop-Format-2-
+  // Erkennung (nur Array-Felder) darf diese NICHT abfangen — sonst landet ein Web-Backup
+  // im Desktop-Pfad und `inventory`/`inventory_lots` gehen verloren. Daher Guard.
+  const fmt = typeof obj.format === "string" ? obj.format : "";
+  const isWebBackup = fmt.startsWith("liquids_web_backup");
+
   // ---- Format 1: Event-Protokoll ----
   if (obj.format === "liquids_events_v1" && Array.isArray(obj.events)) {
     const events = (obj.events as DrinkEvent[]).filter(
@@ -67,8 +77,8 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
     return { ok: true, message: events.length + " Einträge importiert." };
   }
 
-  // ---- Format 2: Desktop liquids_data.json ----
-  if (Array.isArray(obj.loose_teas) || Array.isArray(obj.bag_teas) || Array.isArray(obj.brews)) {
+  // ---- Format 2: Desktop liquids_data.json (nur wenn KEIN Web-Backup) ----
+  if (!isWebBackup && (Array.isArray(obj.loose_teas) || Array.isArray(obj.bag_teas) || Array.isArray(obj.brews))) {
     const loose  = (Array.isArray(obj.loose_teas) ? obj.loose_teas : []).map((t) => mapLooseTea(t as Record<string, unknown>));
     const bags   = (Array.isArray(obj.bag_teas)   ? obj.bag_teas   : []).map((t) => mapBagTea(t as Record<string, unknown>));
     const events = (Array.isArray(obj.events) ? obj.events : []) as DrinkEvent[];
@@ -234,13 +244,16 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
     };
   }
 
-  // ---- Format 4 & 5: Web-Backup v2/v3 ----
-  if (obj.format === "liquids_web_backup_v2" || obj.format === "liquids_web_backup_v3") {
+  // ---- Format 4/5/6: Web-Backup v2/v3/v4 ----
+  // v4 (v0.16) ergänzt inventory_lots (Einkaufs-Chargen). Ältere Backups ohne
+  // inventory_lots bleiben voll importierbar (Feld fehlt → leeres Array).
+  if (obj.format === "liquids_web_backup_v2" || obj.format === "liquids_web_backup_v3" || obj.format === "liquids_web_backup_v4") {
     const ev  = Array.isArray(obj.events)         ? (obj.events         as DrinkEvent[])    : [];
     const br  = Array.isArray(obj.brews)          ? (obj.brews          as Brew[])           : [];
     const lt  = Array.isArray(obj.loose_teas)     ? (obj.loose_teas     as LooseTea[])      : [];
     const bt  = Array.isArray(obj.bag_teas)       ? (obj.bag_teas       as BagTea[])        : [];
     const inv = Array.isArray(obj.inventory)      ? (obj.inventory      as InventoryItem[]) : [];
+    const lots = Array.isArray(obj.inventory_lots) ? (obj.inventory_lots as InventoryLot[]) : [];
     const qbs = Array.isArray(obj.quick_buttons)  ? (obj.quick_buttons  as QuickButton[])   : [];
     const pbs = Array.isArray(obj.prepared_brews) ? (obj.prepared_brews as PreparedBrew[])  : [];
     const settings = obj.settings as Record<string, unknown> | undefined;
@@ -270,8 +283,12 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
       return true;
     });
 
+    // inventoryLots sind gerätelokal (kein Sync v1) → ohne sync_status restaurieren,
+    // Aggregat-Bestand kommt aus `inventory` desselben Backups → konsistent by design.
+    const safeLots = lots.filter((l) => typeof l.id === "string" && typeof l.item_id === "string");
+
     await db.transaction("rw",
-      [db.events, db.brews, db.looseTeas, db.bagTeas, db.inventory, db.quickButtons, db.settings, db.preparedBrews],
+      [db.events, db.brews, db.looseTeas, db.bagTeas, db.inventory, db.inventoryLots, db.quickButtons, db.settings, db.preparedBrews],
       async () => {
         await db.events.bulkPut(stampRestore(safeEvents));
         await db.brews.bulkPut(stampRestore(br.filter((b) => typeof b.id === "string")));
@@ -279,6 +296,10 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
         await db.looseTeas.bulkPut(lt.filter((t) => typeof t.id === "string"));
         await db.bagTeas.bulkPut(bt.filter((t) => typeof t.id === "string"));
         await db.inventory.bulkPut(stampRestore(inv.filter((i) => typeof i.id === "string")));
+        // Einkaufs-Chargen (v4) — gerätelokal, bulkPut (overwrite by id, wie übrige Stores)
+        if (safeLots.length > 0) {
+          await db.inventoryLots.bulkPut(safeLots);
+        }
         // QuickButtons: lokal, ohne sync_status
         await db.quickButtons.bulkPut(qbs.filter((q) => typeof q.id === "string"));
         // PreparedBrews (v3)
@@ -296,10 +317,11 @@ export async function importJsonFile(file: File): Promise<ImportResult> {
 
     const orphanMsg = orphanCount > 0 ? " (" + orphanCount + " Events mit verwaister item_id toleriert)" : "";
     const pbMsg = pbs.length > 0 ? ", " + pbs.length + " Geplante Brühungen" : "";
+    const lotMsg = safeLots.length > 0 ? ", " + safeLots.length + " Chargen" : "";
     return {
       ok: true,
       message: "Backup importiert: " + safeEvents.length + " Einträge, " + br.length + " Brühungen, " +
-        inv.length + " Artikel, " + qbs.length + " Shortcuts" + pbMsg + "." + orphanMsg
+        inv.length + " Artikel" + lotMsg + ", " + qbs.length + " Shortcuts" + pbMsg + "." + orphanMsg
     };
   }
 
@@ -315,25 +337,28 @@ export async function exportEvents(): Promise<string> {
 }
 
 export async function exportBackup(): Promise<string> {
-  const [events, brews, loose, bags, inventory, quickButtons, preparedBrews, settings] = await Promise.all([
+  const [events, brews, loose, bags, inventory, inventoryLots, quickButtons, preparedBrews, settings] = await Promise.all([
     db.events.orderBy("time").toArray(),
     db.brews.orderBy("time").toArray(),
     db.looseTeas.toArray(),
     db.bagTeas.toArray(),
     db.inventory.toArray(),
+    db.inventoryLots.toArray(),
     db.quickButtons.orderBy("position").toArray(),
     db.preparedBrews.toArray(),
     db.settings.get("main")
   ]);
   return JSON.stringify(
     {
-      format: "liquids_web_backup_v3",
+      // v4 (v0.16): zusätzlich inventory_lots (Einkaufs-Chargen).
+      format: "liquids_web_backup_v4",
       exported: new Date().toISOString(),
       events,
       brews,
       loose_teas: loose,
       bag_teas: bags,
       inventory,
+      inventory_lots: inventoryLots,
       quick_buttons: quickButtons,
       prepared_brews: preparedBrews,
       settings: settings ?? null

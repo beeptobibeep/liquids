@@ -17,29 +17,20 @@ const RANGES: { label: string; days: number }[] = [
 
 const CATEGORY_COLOR: Record<DrinkCategory, string> = {
   wasser:    "var(--tint-blue)",
-  kaffee:    "#8B5E3C",
+  kaffee:    "var(--tint-coffee)",
   loser_tee: "var(--accent)",
   beuteltee: "var(--tint-purple)",
   sonstiges: "var(--tint-gold)"
-};
-
-const CATEGORY_COLOR_SVG: Record<DrinkCategory, string> = {
-  wasser:    "#4aa3df",
-  kaffee:    "#8B5E3C",
-  loser_tee: "#3ff5b0",
-  beuteltee: "#9b59b6",
-  sonstiges: "#f0b429"
 };
 
 const df = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
 
 type RangeMode = "heute" | number;
 
+// Ruhige Tagesziel-Zusammenfassung statt Hero-Ring:
+// schlanke, segmentierte Leiste + Legende, kein dramatisches Show-Element.
 function DonutChart(props: { events: import("../types").DrinkEvent[]; ziel: number }) {
   const { events, ziel } = props;
-  const size = 220;
-  const cx = size / 2, cy = size / 2;
-  const R = 82, strokeW = 22;
 
   const grouped = new Map<DrinkCategory, number>();
   for (const e of events) grouped.set(e.category, (grouped.get(e.category) ?? 0) + e.volume_ml);
@@ -48,66 +39,39 @@ function DonutChart(props: { events: import("../types").DrinkEvent[]; ziel: numb
     .sort((a, b) => b.ml - a.ml);
 
   const totalMl = segments.reduce((a, s) => a + s.ml, 0);
-  const pct = Math.min(1, totalMl / ziel);
-  const circumference = 2 * Math.PI * R;
-
-  type ArcSeg = { cat: DrinkCategory; offset: number; dash: number; gap: number };
-  const arcs: ArcSeg[] = [];
-  let consumed = 0;
-  for (const seg of segments) {
-    const fraction = Math.min(seg.ml / ziel, 1 - consumed);
-    if (fraction <= 0) break;
-    arcs.push({
-      cat: seg.cat,
-      offset: circumference * (0.25 - consumed),
-      dash: circumference * fraction,
-      gap: circumference * (1 - fraction)
-    });
-    consumed += fraction;
-  }
-
+  const pct = ziel > 0 ? Math.min(1, totalMl / ziel) : 0;
   const pctDisplay = Math.round(pct * 100);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
-      <svg width={size} height={size} viewBox={"0 0 " + size + " " + size} role="img" aria-label={"Tagesziel " + pctDisplay + " %"}>
-        <circle cx={cx} cy={cy} r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={strokeW} />
-        {arcs.map((a, i) => (
-          <circle key={i} cx={cx} cy={cy} r={R} fill="none"
-            stroke={CATEGORY_COLOR_SVG[a.cat]} strokeWidth={strokeW}
-            strokeDasharray={a.dash + " " + a.gap}
-            strokeDashoffset={a.offset}
-            strokeLinecap="butt"
-            style={{ transition: "stroke-dasharray 0.5s ease" }}
-          />
+    <div style={{ width: "100%" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+        <span style={{ fontSize: "0.95rem", fontWeight: 600 }}>
+          {fmtMl(totalMl)} <span className="muted" style={{ fontWeight: 400 }}>/ {fmtMl(ziel)}</span>
+        </span>
+        <span className="muted" style={{ fontSize: "0.82rem" }}>{pctDisplay} %</span>
+      </div>
+      <div style={{ display: "flex", height: 6, borderRadius: 4, overflow: "hidden", background: "var(--hairline)" }}
+        role="img" aria-label={"Tagesziel " + pctDisplay + " %"}>
+        {segments.map(s => (
+          <div key={s.cat} style={{
+            width: (ziel > 0 ? Math.min(s.ml / ziel, 1) * 100 : 0) + "%",
+            background: CATEGORY_COLOR[s.cat],
+            transition: "width 0.4s ease"
+          }} />
         ))}
-        <text x={cx} y={cy - 8} textAnchor="middle" dominantBaseline="middle"
-          fontSize="32" fontWeight="700" fill="var(--text)" letterSpacing="-1">
-          {pctDisplay}%
-        </text>
-        <text x={cx} y={cy + 20} textAnchor="middle" fontSize="12" fill="rgba(240,244,248,0.5)">
-          {fmtMl(totalMl)} / {fmtMl(ziel)}
-        </text>
-      </svg>
+      </div>
       {segments.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px", justifyContent: "center" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginTop: 12 }}>
           {segments.map(s => (
-            <div key={s.cat} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem" }}>
-              <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: CATEGORY_COLOR_SVG[s.cat], flexShrink: 0 }} />
+            <div key={s.cat} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.8rem" }}>
+              <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: CATEGORY_COLOR[s.cat], flexShrink: 0 }} />
               <span className="muted">{CATEGORY_LABEL[s.cat]}</span>
               <span>{fmtMl(s.ml)}</span>
             </div>
           ))}
-          {totalMl < ziel && (
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem" }}>
-              <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: "rgba(255,255,255,0.08)", flexShrink: 0 }} />
-              <span className="muted">Noch offen</span>
-              <span className="muted">{fmtMl(ziel - totalMl)}</span>
-            </div>
-          )}
         </div>
       )}
-      {segments.length === 0 && <p className="muted" style={{ fontSize: "0.88rem", textAlign: "center" }}>Heute noch keine Eintraege.</p>}
+      {segments.length === 0 && <p className="muted" style={{ fontSize: "0.88rem" }}>Heute noch keine Einträge.</p>}
     </div>
   );
 }
@@ -151,8 +115,8 @@ export function Statistiken() {
         </div>
       </div>
 
-      <section className="card" style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "24px 20px" }}>
-        <div className="card-head" style={{ width: "100%", marginBottom: 16 }}>
+      <section className="card">
+        <div className="card-head">
           <h2>Tagesziel</h2>
           <span className="muted" style={{ fontSize: "0.82rem" }}>Heute &middot; {fmtMl(ziel)} Ziel</span>
         </div>

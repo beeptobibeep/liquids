@@ -89,8 +89,8 @@ export function Dashboard(props: { goto: (v: string) => void }) {
       <QuickButtons />
 
       <div className="action-grid">
-        <button className="card action" onClick={() => quickAdd("wasser")}>
-          <span className="stat-icon" style={{ color: "var(--tint-blue)", background: "var(--tint-blue-bg)" }}>
+        <button className="card action tile--intake" onClick={() => quickAdd("wasser")}>
+          <span className="stat-icon" style={{ color: "var(--tint-blue)" }}>
             <Icon name="drop" size={20} />
           </span>
           <span>
@@ -98,8 +98,8 @@ export function Dashboard(props: { goto: (v: string) => void }) {
             <small className="muted">Neuen Trink-Eintrag hinzufügen</small>
           </span>
         </button>
-        <button className="card action" onClick={() => setBrewOpen(true)}>
-          <span className="stat-icon" style={{ color: "var(--tint-purple)", background: "var(--tint-purple-bg)" }}>
+        <button className="card action tile--brew" onClick={() => setBrewOpen(true)}>
+          <span className="stat-icon" style={{ color: "var(--tint-coffee)" }}>
             <Icon name="teapot" size={20} />
           </span>
           <span>
@@ -107,8 +107,8 @@ export function Dashboard(props: { goto: (v: string) => void }) {
             <small className="muted">Tee-Brühung protokollieren</small>
           </span>
         </button>
-        <button className="card action" onClick={() => setPrepareOpen(true)}>
-          <span className="stat-icon" style={{ color: "var(--accent)", background: "var(--accent-bg)" }}>
+        <button className="card action tile--brew" onClick={() => setPrepareOpen(true)}>
+          <span className="stat-icon" style={{ color: "var(--tint-coffee)" }}>
             <Icon name="teapot" size={20} />
           </span>
           <span>
@@ -116,8 +116,8 @@ export function Dashboard(props: { goto: (v: string) => void }) {
             <small className="muted">Für später einplanen</small>
           </span>
         </button>
-        <button className="card action" onClick={() => props.goto("vorraete")}>
-          <span className="stat-icon" style={{ color: "var(--accent)", background: "var(--accent-bg)" }}>
+        <button className="card action tile--inventory" onClick={() => props.goto("vorraete")}>
+          <span className="stat-icon" style={{ color: "var(--accent)" }}>
             <Icon name="leaf" size={20} />
           </span>
           <span>
@@ -125,8 +125,8 @@ export function Dashboard(props: { goto: (v: string) => void }) {
             <small className="muted">Tees & Getränke verwalten</small>
           </span>
         </button>
-        <button className="card action" onClick={() => props.goto("statistik")}>
-          <span className="stat-icon" style={{ color: "var(--tint-gold)", background: "var(--tint-gold-bg)" }}>
+        <button className="card action tile--analytics" onClick={() => props.goto("statistik")}>
+          <span className="stat-icon" style={{ color: "var(--tint-gold)" }}>
             <Icon name="chart" size={20} />
           </span>
           <span>

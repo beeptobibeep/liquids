@@ -1,22 +1,50 @@
 // Vorräte: Inventory-Verwaltung (alle Artikel aus db.inventory).
 import { useLiveQuery } from "dexie-react-hooks";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../components/Icon";
 import { TeaModal, BagTeaModal } from "../components/TeaModals";
-import { db, nowIso, makeId } from "../db/db";
+import { RestockModal } from "../components/RestockModal";
+import { chargeSummary, db, nowIso } from "../db/db";
 import { isActive } from "../db/repository";
 import { notifyChange } from "../lib/sync";
 import { fmtEur } from "../lib/format";
-import { InventoryItem, InventoryKind, KIND_LABEL } from "../types";
+import { InventoryItem, InventoryLot, KIND_LABEL } from "../types";
+
+/** Mengen-Anzeige: ganze Zahlen ohne Nachkomma, sonst eine Stelle mit Komma. */
+function fmtQty(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
+}
+
+/** FIFO-Sortierung (ältester Einkauf zuerst) — wie getLotsForItem. */
+function sortFifo(a: InventoryLot, b: InventoryLot): number {
+  return a.purchased_at === b.purchased_at
+    ? (a.created_at || "").localeCompare(b.created_at || "")
+    : a.purchased_at.localeCompare(b.purchased_at);
+}
 
 
 
 
 export function Vorraete() {
   const inventory = (useLiveQuery(() => db.inventory.orderBy("name").toArray(), []) ?? []).filter(isActive);
+  const allLots = useLiveQuery(() => db.inventoryLots.toArray(), []) ?? [];
   const [filter, setFilter] = useState<string>("all");
   const [editItem, setEditItem] = useState<InventoryItem | null>(null);
   const [addKind, setAddKind] = useState<string | null>(null);
+  const [restockItem, setRestockItem] = useState<InventoryItem | null>(null);
+
+  // Lots je Artikel (FIFO-sortiert) für die Chargen-Anzeige
+  const lotsByItem = useMemo(() => {
+    const map = new Map<string, InventoryLot[]>();
+    for (const l of allLots) {
+      if (l.deleted_at) continue;
+      const arr = map.get(l.item_id) ?? [];
+      arr.push(l);
+      map.set(l.item_id, arr);
+    }
+    for (const arr of map.values()) arr.sort(sortFifo);
+    return map;
+  }, [allLots]);
 
   const filtered = filter === "all" ? inventory : inventory.filter((i) => i.kind === filter);
 
@@ -65,35 +93,72 @@ export function Vorraete() {
       )}
 
       <ul className="entry-list">
-        {filtered.map((item) => (
-          <li key={item.id} className="card" style={{ marginBottom: 8, padding: "12px 16px" }}>
-            <span className="entry-icon" style={{ color: item.color, background: item.color + "1f" }}>
-              <Icon name={item.kind === "loose_tea" || item.kind === "bag_tea" ? "leaf" : item.kind.startsWith("coffee") ? "cup" : "drop"} size={16} />
-            </span>
-            <span className="entry-name">
-              <strong>{item.name}</strong>
-              <small className="muted">
-                {" · "}{KIND_LABEL[item.kind] ?? item.kind}
-                {item.track_stock !== false && item.bestand_g !== undefined ? " · " + item.bestand_g + " g" : ""}
-                {item.track_stock !== false && item.bestand_stueck !== undefined ? " · " + item.bestand_stueck + " Stk" : ""}
-              </small>
-            </span>
-            {item.preis_pro_100g !== undefined && item.preis_pro_100g > 0 && (
-              <span className="muted" style={{ fontSize: "0.82rem" }}>{fmtEur(item.preis_pro_100g)} / 100g</span>
+        {filtered.map((item) => {
+          const lots = lotsByItem.get(item.id);
+          const summary = lots && lots.length > 0 ? chargeSummary(item, lots) : null;
+          return (
+          <li key={item.id} className="card" style={{ marginBottom: 8, padding: "12px 16px", display: "block" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span className="entry-icon" style={{ color: item.color, background: item.color + "1f" }}>
+                <Icon name={item.kind === "loose_tea" || item.kind === "bag_tea" ? "leaf" : item.kind.startsWith("coffee") ? "cup" : "drop"} size={16} />
+              </span>
+              <span className="entry-name">
+                <strong>{item.name}</strong>
+                <small className="muted">
+                  {" · "}{KIND_LABEL[item.kind] ?? item.kind}
+                  {item.track_stock !== false && item.bestand_g !== undefined ? " · " + item.bestand_g + " g" : ""}
+                  {item.track_stock !== false && item.bestand_stueck !== undefined ? " · " + item.bestand_stueck + " Stk" : ""}
+                </small>
+              </span>
+              {item.preis_pro_100g !== undefined && item.preis_pro_100g > 0 && (
+                <span className="muted" style={{ fontSize: "0.82rem" }}>{fmtEur(item.preis_pro_100g)} / 100g</span>
+              )}
+              {item.preis_pro_stueck !== undefined && item.preis_pro_stueck > 0 && (
+                <span className="muted" style={{ fontSize: "0.82rem" }}>{fmtEur(item.preis_pro_stueck)} / Btl</span>
+              )}
+              <span className="row-actions">
+                <button className="icon-btn" onClick={() => setRestockItem(item)} aria-label="Nachkaufen" title="Nachkaufen">
+                  <Icon name="plus" size={15} />
+                </button>
+                <button className="icon-btn" onClick={() => setEditItem(item)} aria-label="Bearbeiten">
+                  <Icon name="edit" size={15} />
+                </button>
+                <button className="icon-btn danger" onClick={() => archive(item)} aria-label="Archivieren">
+                  <Icon name="trash" size={15} />
+                </button>
+              </span>
+            </div>
+
+            {summary && (
+              <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--hairline)", fontSize: "0.8rem" }}>
+                <div>
+                  <span className="muted">Bestand: </span>
+                  <strong>{fmtQty(summary.totalDisplay)} {summary.unit}</strong>
+                </div>
+                {summary.current && (
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    Aktuelle Charge: {fmtQty(summary.current.remainingDisplay)} {summary.current.unit}
+                    {summary.current.vendor ? " · " + summary.current.vendor : ""}
+                    {" · " + fmtEur(summary.current.unitPrice) + " / " + summary.current.unit}
+                  </div>
+                )}
+                {summary.further.length > 0 && (
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    <div>Weitere Chargen:</div>
+                    {summary.further.map((line) => (
+                      <div key={line.lot.id} style={{ marginTop: 2 }}>
+                        {fmtQty(line.remainingDisplay)} {line.unit}
+                        {line.vendor ? " · " + line.vendor : ""}
+                        {" · " + fmtEur(line.unitPrice) + " / " + line.unit}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
-            {item.preis_pro_stueck !== undefined && item.preis_pro_stueck > 0 && (
-              <span className="muted" style={{ fontSize: "0.82rem" }}>{fmtEur(item.preis_pro_stueck)} / Btl</span>
-            )}
-            <span className="row-actions">
-              <button className="icon-btn" onClick={() => setEditItem(item)} aria-label="Bearbeiten">
-                <Icon name="edit" size={15} />
-              </button>
-              <button className="icon-btn danger" onClick={() => archive(item)} aria-label="Archivieren">
-                <Icon name="trash" size={15} />
-              </button>
-            </span>
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       {(addKind === "loose_tea" || (editItem && editItem.kind === "loose_tea")) && (
@@ -107,6 +172,9 @@ export function Vorraete() {
           item={editItem && editItem.kind === "bag_tea" ? editItem : undefined}
           onClose={() => { setAddKind(null); setEditItem(null); }}
         />
+      )}
+      {restockItem && (
+        <RestockModal item={restockItem} onClose={() => setRestockItem(null)} />
       )}
     </div>
   );

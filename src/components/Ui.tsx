@@ -45,24 +45,36 @@ export function BarChart(props: {
   if (bars.length === 0) return <p className="empty">Keine Daten.</p>;
   const max = Math.max(...bars.map((b) => b.value), goalLine ?? 0, 1);
   return (
-    <div className="bar-chart" aria-label="Balkendiagramm">
-      {goalLine && (
-        <div
-          className="bar-chart-goal"
-          style={{ bottom: (goalLine / max) * 100 + "%" }}
-          title={"Ziel: " + goalLine + " " + unit}
-        />
-      )}
-      {bars.map((b, i) => (
-        <div key={i} className="bar-col">
+    <div className="chart">
+      {/* Plot-Fläche mit fester Höhe — Balken & Ziellinie leben NUR hier drin */}
+      <div className="chart-plot">
+        {goalLine && (
           <div
-            className="bar-fill"
-            style={{ height: (b.value / max) * 100 + "%" }}
-            title={b.value + " " + unit}
+            className="chart-goal"
+            style={{ bottom: (goalLine / max) * 100 + "%" }}
+            title={"Ziel: " + goalLine + " " + unit}
           />
-          {i % labelEvery === 0 && <div className="bar-label">{b.label}</div>}
+        )}
+        <div className="chart-bars" aria-label="Balkendiagramm">
+          {bars.map((b, i) => (
+            <div
+              key={i}
+              className="chart-bar"
+              style={{ height: (b.value / max) * 100 + "%" }}
+              title={b.value + " " + unit}
+            />
+          ))}
         </div>
-      ))}
+      </div>
+      {/* Achsen-Zeile: eigene feste Höhe, separater Layoutfluss — beeinflusst die Balken nie.
+          Leere Zellen halten die Spaltenausrichtung exakt unter den passenden Balken. */}
+      <div className="chart-axis" aria-hidden="true">
+        {bars.map((b, i) => (
+          <div key={i} className="chart-axis-cell">
+            {i % labelEvery === 0 ? b.label : ""}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

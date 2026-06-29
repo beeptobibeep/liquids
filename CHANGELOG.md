@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.16.0 (2026-06-29)
+
+### Neue Funktion: Nachkaufen / Inventar-Chargen (Purchase Lots)
+- Neue Entitaet `InventoryLot`: ein Einkauf mit Menge, Restmenge, Preis, Quelle, Datum.
+- "Nachkaufen"-Button je Artikel in den Vorraeten + Modal (Menge, Preis pro Einheit
+  oder Gesamtpreis, Haendler, Kaufdatum, Notiz).
+- Ein Nachkauf legt eine neue Charge an und **ueberschreibt den alten Preis nicht**.
+  Beim ersten Nachkauf wird der vorhandene Bestand als "Anfangscharge" geseedet.
+- **FIFO-Verbrauch**: Verbrauch zieht ueber den zentralen `adjustStock()`-Chokepoint
+  die aelteste offene Charge zuerst ab (inkl. ueber Chargengrenzen). Ohne Chargen
+  unveraendertes Verhalten (No-Op).
+- Vorraete zeigen Gesamtbestand + aktuelle/weitere Chargen aggregiert an.
+- Neuer Dexie-Store `inventoryLots` (Schema v10, additiv, geraetelokal).
+
+### Datenbank / Backup
+- Backup-Format **v4** mit `inventory_lots` (v2/v3 ohne Lots bleiben importierbar).
+- **Bugfix Import-Erkennung**: Web-Backups (v2/v3/v4) wurden faelschlich vom Desktop-
+  "Format 2"-Heuristik-Pfad abgefangen, wodurch `inventory`/`inventory_lots` beim
+  Import verloren gingen. Jetzt per `format`-Guard korrekt geroutet.
+
+### UI / Material-Pass
+- Koerniger Graphit-Hintergrund (Grain) + Glas-/Material-Panels (Dark & Light).
+- Farben entschaerft: kein Neon-Mint/SaaS-Blau mehr; Icon-Container neutral,
+  Akzent nur als kleiner Glyph-/Kanten-Reflex.
+- Dashboard-Kacheln mit weichen, fragmentierten Akzentkanten je Funktionsfamilie
+  (Position + Muster unterscheidbar, rot-gruen-sicher).
+- Statistik: dramatischer Tagesziel-"Hero-Ring" durch ruhige, schlanke Leiste ersetzt.
+- Chart-Fix: Stundenlabels liegen in eigener Achsen-Zeile und verschieben die Balken
+  nicht mehr (Plot/Achse strukturell getrennt).
+
+### Bekannte offene Punkte (bewusst spaeter)
+- Cloud-Sync fuer `inventory_lots` (aktuell geraetelokal; Aggregat-Bestand synct weiter).
+- Per-Charge-Kosten fuer Drinks/Bruehungen (Chargen halten echte Preise bereit).
+
+### Deployment
+- Wie bisher: `npm run build`, dann `dist/`-Inhalt per SFTP hochladen
+  (erst alten `assets/`-Ordner loeschen).
+
+---
+
 ## v0.15.0 (2026-06-18)
 
 ### Kritischer Bugfix

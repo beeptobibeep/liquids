@@ -133,6 +133,46 @@ export interface InventoryItem extends SyncMeta {
 }
 
 // ============================================================
+// Inventory Lots / Einkaufs-Chargen (v0.16 — Nachkaufen ohne Preisverlust)
+// Ein Lot ist EIN Einkauf eines Artikels mit eigener Menge, Restmenge, Preis,
+// Quelle und Datum. Verbrauch läuft FIFO gegen die Lots (älteste offene zuerst).
+//
+// Hinweis: Store ist v1 GERÄTELOKAL (kein Sync — analog brewBatches). Der
+// aggregierte Item-Bestand synct weiterhin; nur die Charge-/Preishistorie ist
+// vorerst lokal. TODO: remote-Tabelle `inventory_lots` + SYNC_TABLES ergänzen.
+// ============================================================
+export type InventoryLotUnit = "g" | "stueck";
+export type InventoryLotStatus = "open" | "empty";
+
+export interface InventoryLot {
+  id: string;                    // "LOT-…"
+  item_id: string;               // FK → InventoryItem.id
+
+  // Kanonische Verbrauchseinheit — FIFO rechnet hierauf
+  unit: InventoryLotUnit;        // "g" (Gewicht-Kinds) | "stueck" (Stück-Kinds)
+  qty: number;                   // gekaufte Menge in `unit`
+  qty_remaining: number;         // Restmenge in `unit`
+  unit_price_eur: number;        // Preis pro `unit` (intern; für künftige per-Charge-Kosten)
+
+  // Einkaufstreue Anzeige (z.B. "Dose"), unabhängig von späteren Item-Änderungen
+  purchase_qty: number;          // z.B. 20
+  purchase_unit: string;         // z.B. "Dose"
+  purchase_unit_price: number;   // z.B. 5.77 (pro purchase_unit)
+  total_price_eur: number;       // z.B. 115.40
+
+  vendor?: string;               // Händler / Quelle (optional)
+  purchased_at: string;          // YYYY-MM-DD (Default heute)
+  note?: string;
+  is_initial?: boolean;          // true = aus Altbestand geseedete Anfangscharge
+  status: InventoryLotStatus;
+
+  // Lokale Zeitstempel (kein Sync v1)
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+// ============================================================
 // Drink Events
 // ============================================================
 export interface DrinkEvent extends SyncMeta {

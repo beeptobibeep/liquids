@@ -6,7 +6,7 @@
 //   - Legacy-Spiegel (mirrorToLooseTea/mirrorToBagTea) entfernt
 
 import { BagTea, Brew, DrinkEvent, InventoryItem, LooseTea, PreparedBrew, PreparedBrewStatus } from "../types";
-import { adjustLooseStock, adjustStock, db, makeId, nowIso, stampNew, stampUpdate } from "./db";
+import { adjustLooseStock, adjustStock, createPurchaseLot, db, makeId, nowIso, RestockInput, stampNew, stampUpdate } from "./db";
 import { notifyChange } from "../lib/sync";
 
 export function isActive<T extends { deleted_at?: string }>(x: T): boolean {
@@ -136,6 +136,19 @@ export async function updateInventoryItem(old: InventoryItem, updated: Inventory
 export async function deleteInventoryItem(item: InventoryItem): Promise<void> {
   const deletedAt = nowIso();
   await db.inventory.put({ ...stampUpdate(item), deleted_at: deletedAt });
+  notifyChange();
+}
+
+/**
+ * Nachkaufen: speichert einen neuen Einkauf als eigene Charge (Lot), ohne den alten
+ * Preis zu überschreiben. Seedet bei Bedarf eine Anfangscharge aus dem Altbestand und
+ * erhöht den Aggregat-Bestand. Verbrauch läuft danach FIFO gegen die Chargen.
+ *
+ * Hinweis: inventoryLots ist v1 gerätelokal (kein notifyChange für die Charge selbst nötig),
+ * aber die Aggregat-Bestandsänderung am Item soll synchronisiert werden → notifyChange().
+ */
+export async function restockInventoryItem(itemId: string, input: RestockInput, _userId: string): Promise<void> {
+  await createPurchaseLot(itemId, input);
   notifyChange();
 }
 

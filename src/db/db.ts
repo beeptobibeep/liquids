@@ -9,8 +9,8 @@
 
 import Dexie, { Table } from "dexie";
 import {
-  BagTea, Brew, BrewBatch, DrinkEvent, InventoryItem, LooseTea,
-  PreparedBrew, QuickButton, Settings
+  BagTea, Brew, BrewBatch, DrinkEvent, InventoryItem, InventoryKind, InventoryLot,
+  InventoryLotUnit, LooseTea, PreparedBrew, QuickButton, Settings
 } from "../types";
 
 export class LiquidsDB extends Dexie {
@@ -23,6 +23,7 @@ export class LiquidsDB extends Dexie {
   settings!:      Table<Settings,     string>;
   preparedBrews!: Table<PreparedBrew, string>;  // v0.15: neue Entität
   brewBatches!:   Table<BrewBatch,    string>;  // v0.15.1: flüssiger Zwischenbestand
+  inventoryLots!: Table<InventoryLot, string>;  // v0.16: Einkaufs-Chargen (gerätelokal)
 
   constructor() {
     super("liquids");
@@ -136,6 +137,12 @@ export class LiquidsDB extends Dexie {
         await tx.table("quickButtons").put(rec);
       }
     });
+    // v10 (v0.16): Einkaufs-Chargen (inventoryLots). Additiv, nicht-destruktiv.
+    //   GERÄTELOKAL — bewusst NICHT in SYNC_TABLES (keine remote-Tabelle).
+    //   TODO(sync): remote `inventory_lots` + SYNC_TABLES, sobald Schema vorhanden.
+    this.version(10).stores({
+      inventoryLots: "id, item_id, status, purchased_at"
+    });
   }
 }
 
@@ -204,7 +211,7 @@ export async function repairLocalSyncState(): Promise<void> {
 // ============================================================
 // ID-Generator
 // ============================================================
-export function makeId(prefix: "EV" | "LT" | "BT" | "BR" | "QB" | "IV" | "PB"): string {
+export function makeId(prefix: "EV" | "LT" | "BT" | "BR" | "QB" | "IV" | "PB" | "LOT"): string {
   const d = new Date();
   const pad = (n: number, w = 2) => String(n).padStart(w, "0");
   const stamp = String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate()) +
@@ -319,6 +326,12 @@ export async function adjustStock(
   }
 
   await db.inventory.update(itemId, patch);
+
+  // Chargenbasierter Bestand (FIFO). No-Op, wenn der Artikel (noch) keine Lots hat
+  // → identisch zum bisherigen Verhalten. Die relevante Verbrauchseinheit (g vs. Stück)
+  // richtet sich nach der Art des Artikels.
+  const lotDelta = lotUnitForItem(item) === "g" ? (deltaG || 0) : (deltaStueck || 0);
+  if (lotDelta) await applyLotDelta(itemId, lotDelta);
 }
 
 /**
@@ -396,4 +409,223 @@ export function calcLooseTeaCost(item: InventoryItem, volumeMl: number): number 
 export function calcLooseTeaGrams(item: InventoryItem, volumeMl: number): number {
   if (!item.gramm_pro_liter) return 0;
   return Math.round(item.gramm_pro_liter * (volumeMl / 1000) * 10) / 10;
+}
+
+// ============================================================
+// Einkaufs-Chargen / Inventory Lots (v0.16)
+// ============================================================
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const WEIGHT_KINDS: InventoryKind[] = ["loose_tea", "coffee_ground", "coffee_bean"];
+
+/** Verbrauchseinheit eines Artikels: Gewicht-Kinds rechnen in g, sonst in Stück. */
+export function lotUnitForItem(item: InventoryItem): InventoryLotUnit {
+  return WEIGHT_KINDS.includes(item.kind) ? "g" : "stueck";
+}
+
+/**
+ * Wie wird beim Nachkaufen eingegeben/angezeigt?
+ *  - factor = wie viele Verbrauchseinheiten EINE Anzeigeeinheit hat
+ *    (z.B. Dose = gebinde_groesse_g Gramm; Stück = 1)
+ *  - displayUnit = Label für die Eingabe ("Dose", "Beutel", "g", …)
+ */
+export function restockUnitFor(item: InventoryItem): {
+  lotUnit: InventoryLotUnit; factor: number; displayUnit: string;
+} {
+  if (lotUnitForItem(item) === "g") {
+    if (item.gebinde_groesse_g && item.gebinde_groesse_g > 0) {
+      return { lotUnit: "g", factor: item.gebinde_groesse_g, displayUnit: item.einheit || "Gebinde" };
+    }
+    return { lotUnit: "g", factor: 1, displayUnit: "g" };
+  }
+  return { lotUnit: "stueck", factor: 1, displayUnit: item.einheit || "Stück" };
+}
+
+/** Aktuelle Preis-pro-Verbrauchseinheit (g bzw. Stück) eines Artikels. */
+function unitPriceOf(item: InventoryItem): number {
+  if (lotUnitForItem(item) === "g") {
+    return item.preis_pro_100g ? item.preis_pro_100g / 100 : 0;
+  }
+  return preisProStueck(item);
+}
+
+/** Aktive Lots eines Artikels, FIFO-sortiert (ältester Einkauf zuerst). */
+export async function getLotsForItem(itemId: string): Promise<InventoryLot[]> {
+  const lots = await db.inventoryLots.where("item_id").equals(itemId).toArray();
+  return lots
+    .filter((l) => !l.deleted_at)
+    .sort((a, b) =>
+      a.purchased_at === b.purchased_at
+        ? (a.created_at || "").localeCompare(b.created_at || "")
+        : a.purchased_at.localeCompare(b.purchased_at)
+    );
+}
+
+export interface RestockInput {
+  purchaseQty: number;        // in Anzeigeeinheit (z.B. Dosen)
+  purchaseUnitPrice: number;  // Preis pro Anzeigeeinheit
+  totalPrice?: number;        // optional direkt erfasster Gesamtpreis
+  vendor?: string;
+  purchasedAt: string;        // YYYY-MM-DD
+  note?: string;
+}
+
+/**
+ * Seedet eine "Anfangscharge" aus dem vorhandenen Aggregat-Bestand, FALLS der Artikel
+ * noch keine Lots hat und Bestand > 0 ist. Damit ist die Charge-Historie vollständig und
+ * Summe(Lots) == Aggregat-Bestand. Preis = aktueller Artikelpreis (wird NICHT überschrieben).
+ */
+export async function seedInitialLotIfNeeded(item: InventoryItem): Promise<void> {
+  const existing = await getLotsForItem(item.id);
+  if (existing.length > 0) return;
+  const totalConsume = bestandTotal(item);
+  if (!totalConsume || totalConsume <= 0) return;
+
+  const { factor, displayUnit } = restockUnitFor(item);
+  const unitPrice = unitPriceOf(item);                 // pro Verbrauchseinheit
+  const purchaseQty = factor > 0 ? r1(totalConsume / factor) : totalConsume;
+  const purchaseUnitPrice = Math.round(unitPrice * factor * 10000) / 10000;
+  const now = nowIso();
+  const lot: InventoryLot = {
+    id: makeId("LOT"),
+    item_id: item.id,
+    unit: lotUnitForItem(item),
+    qty: totalConsume,
+    qty_remaining: totalConsume,
+    unit_price_eur: unitPrice,
+    purchase_qty: purchaseQty,
+    purchase_unit: displayUnit,
+    purchase_unit_price: purchaseUnitPrice,
+    total_price_eur: Math.round(purchaseQty * purchaseUnitPrice * 100) / 100,
+    vendor: item.brand || undefined,
+    purchased_at: (item.created_at || now).slice(0, 10),
+    is_initial: true,
+    status: totalConsume > 0 ? "open" : "empty",
+    created_at: now,
+    updated_at: now
+  };
+  await db.inventoryLots.put(lot);
+}
+
+/**
+ * Nachkauf: legt eine neue Charge an UND erhöht den Aggregat-Bestand des Artikels.
+ * Der Artikelpreis bleibt unangetastet (alter Preis geht nicht verloren).
+ * Aggregat-Erhöhung läuft NICHT über adjustStock, um Doppelbuchung mit der Charge zu vermeiden.
+ */
+export async function createPurchaseLot(itemId: string, input: RestockInput): Promise<void> {
+  const item = await db.inventory.get(itemId);
+  if (!item) return;
+
+  await seedInitialLotIfNeeded(item);
+
+  const { lotUnit, factor, displayUnit } = restockUnitFor(item);
+  const qtyConsume = r1(input.purchaseQty * factor);
+  const unitPrice = factor > 0 ? input.purchaseUnitPrice / factor : input.purchaseUnitPrice;
+  const total = input.totalPrice ?? Math.round(input.purchaseQty * input.purchaseUnitPrice * 100) / 100;
+  const now = nowIso();
+
+  const lot: InventoryLot = {
+    id: makeId("LOT"),
+    item_id: itemId,
+    unit: lotUnit,
+    qty: qtyConsume,
+    qty_remaining: qtyConsume,
+    unit_price_eur: Math.round(unitPrice * 10000) / 10000,
+    purchase_qty: input.purchaseQty,
+    purchase_unit: displayUnit,
+    purchase_unit_price: input.purchaseUnitPrice,
+    total_price_eur: total,
+    vendor: input.vendor?.trim() || undefined,
+    purchased_at: input.purchasedAt,
+    note: input.note?.trim() || undefined,
+    status: "open",
+    created_at: now,
+    updated_at: now
+  };
+  await db.inventoryLots.put(lot);
+
+  // Aggregat-Bestand (Cache) erhöhen — Preisfelder bleiben unberührt.
+  const patch: Partial<InventoryItem> = { updated_at: now, sync_status: "dirty" };
+  if (lotUnit === "g") {
+    if (item.gebinde_groesse_g && item.gebinde_groesse_g > 0) {
+      const offen = r1((item.offen_g ?? 0) + qtyConsume);
+      patch.offen_g = offen;
+      patch.bestand_g = r1((item.gebinde_anzahl ?? 0) * item.gebinde_groesse_g + offen);
+    } else {
+      patch.bestand_g = r1((item.bestand_g ?? 0) + qtyConsume);
+    }
+  } else {
+    const offen = r1((item.offen_stueck ?? 0) + qtyConsume);
+    patch.offen_stueck = offen;
+    patch.bestand_stueck = r1((item.packung_anzahl ?? 0) * (item.stueck_pro_packung ?? 1) + offen);
+  }
+  await db.inventory.update(itemId, patch);
+}
+
+/**
+ * Wendet einen Bestands-Delta (in Verbrauchseinheit) auf die Chargen an.
+ *  - delta < 0: FIFO-Verbrauch — älteste offene Charge zuerst leeren.
+ *  - delta > 0: Gutschrift (Edit/Storno-Reversal) → der neuesten Charge.
+ *    TODO: exakte Rückbuchung auf die ursprünglich belastete Charge braucht ein
+ *    Verbrauchs-Ledger (DrinkEvent → Lot). Für v1 genügt die neueste Charge.
+ * No-Op ohne Lots → Artikel ist (noch) nicht chargengeführt.
+ */
+export async function applyLotDelta(itemId: string, delta: number): Promise<void> {
+  if (!delta) return;
+  const lots = await getLotsForItem(itemId);
+  if (lots.length === 0) return;
+
+  if (delta < 0) {
+    let amount = -delta;
+    for (const lot of lots) {
+      if (amount <= 0) break;
+      if (lot.qty_remaining <= 0) continue;
+      const take = Math.min(lot.qty_remaining, amount);
+      const rem = r1(lot.qty_remaining - take);
+      amount = r1(amount - take);
+      await db.inventoryLots.update(lot.id, {
+        qty_remaining: Math.max(0, rem),
+        status: rem <= 0 ? "empty" : "open",
+        updated_at: nowIso()
+      });
+    }
+  } else {
+    const newest = lots[lots.length - 1];
+    const rem = r1(newest.qty_remaining + delta);
+    await db.inventoryLots.update(newest.id, {
+      qty_remaining: rem,
+      status: rem > 0 ? "open" : "empty",
+      updated_at: nowIso()
+    });
+  }
+}
+
+// --- Anzeige-Helfer (rein, kein Schreibzugriff) ---
+export interface ChargeLine {
+  lot: InventoryLot;
+  remainingDisplay: number;  // Restmenge in Anzeigeeinheit (z.B. Dosen)
+  unit: string;              // Anzeigeeinheit-Label
+  unitPrice: number;         // Preis pro Anzeigeeinheit
+  vendor?: string;
+}
+export interface ChargeSummary {
+  totalDisplay: number;      // Gesamt-Restbestand in Anzeigeeinheit
+  unit: string;
+  current?: ChargeLine;      // aktuelle (älteste offene) Charge
+  further: ChargeLine[];     // weitere offene Chargen
+}
+
+/** Fasst die offenen Chargen für die Anzeige zusammen (FIFO: erste = aktuelle Charge). */
+export function chargeSummary(item: InventoryItem, lots: InventoryLot[]): ChargeSummary {
+  const open = lots.filter((l) => l.qty_remaining > 0);
+  const lines: ChargeLine[] = open.map((l) => ({
+    lot: l,
+    remainingDisplay: l.qty > 0 ? r1(l.purchase_qty * (l.qty_remaining / l.qty)) : 0,
+    unit: l.purchase_unit,
+    unitPrice: l.purchase_unit_price,
+    vendor: l.vendor
+  }));
+  const unit = lines[0]?.unit ?? restockUnitFor(item).displayUnit;
+  const totalDisplay = r1(lines.reduce((a, l) => a + l.remainingDisplay, 0));
+  return { totalDisplay, unit, current: lines[0], further: lines.slice(1) };
 }

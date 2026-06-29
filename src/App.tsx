@@ -19,7 +19,7 @@ import { Trinkprotokoll } from "./views/Trinkprotokoll";
 
 type ViewKey = "dashboard" | "vorraete" | "protokoll" | "bruehen" | "statistik" | "einstellungen";
 
-const APP_VERSION = "v0.15.1-hotfix-sync";
+const APP_VERSION = "v0.16.0";
 
 const SYNC_LABEL: Record<SyncState, string> = {
   idle: "",
