@@ -3,6 +3,11 @@
 // item_name wird bewusst ignoriert, damit der Shortcut nie ungeprueft
 // andere Inventory-Items schreiben kann.
 //
+// Schreibt in die bestehenden Live-Tabellen drink_events / brew_events
+// (kein prepared_brews, keine neue Tabelle - siehe Korrektur nach Live-
+// Schema-Abgleich: prepared_brews existiert in der echten Supabase-DB
+// nicht).
+//
 // Deploy:  supabase functions deploy liquids-sunflower-shortcut
 // Secrets: supabase secrets set --env-file supabase/functions/liquids-sunflower-shortcut/.env
 // (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY setzt Supabase automatisch.)
@@ -12,6 +17,9 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const TEA_NAME = "Sunflower";
 const DRINK_VOLUME_ML = 250;
 const BREW_DURATION_SECONDS = 210;
+const BREW_STEEP_TIME_TEXT = "03:30";
+const DEFAULT_BREW_VOLUME_ML = 250; // kein klarer Standard vorhanden - siehe Doku
+const DEFAULT_WATER_TEMP_C = 80; // Konvention aus AddBrewModal.tsx (Default fuer losen Tee)
 
 function makeId(prefix: string): string {
   const d = new Date();
@@ -30,23 +38,13 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-// Entspricht 1:1 calcLooseTeaCost() aus src/db/db.ts, hier dupliziert
-// weil die Edge Function (Deno) nicht auf den Browser-Code zugreifen kann.
-function calcLooseTeaCost(
-  item: { gramm_pro_liter: number | null; preis_pro_100g: number | null },
-  volumeMl: number
-): number {
-  if (!item.gramm_pro_liter || !item.preis_pro_100g) return 0;
-  const g = item.gramm_pro_liter * (volumeMl / 1000);
-  return Math.round(g * (item.preis_pro_100g / 100) * 10000) / 10000;
-}
-
 interface InventoryRow {
   id: string;
   kind: string | null;
   color: string | null;
   gramm_pro_liter: number | null;
   preis_pro_100g: number | null;
+  tassengroesse_ml: number | null;
 }
 
 async function resolveSunflower(
@@ -56,13 +54,28 @@ async function resolveSunflower(
 ): Promise<InventoryRow | null> {
   const { data } = await supabase
     .from("inventory")
-    .select("id, kind, color, gramm_pro_liter, preis_pro_100g")
+    .select("id, kind, color, gramm_pro_liter, preis_pro_100g, tassengroesse_ml")
     .eq("user_id", userId)
     .ilike("name", TEA_NAME)
     .is("deleted_at", null)
     .limit(1)
     .maybeSingle();
   return data ?? null;
+}
+
+// Entspricht 1:1 calcLooseTeaCost() aus src/db/db.ts (fuer Trinken: Kosten aus Volumen).
+function calcLooseTeaCost(item: InventoryRow, volumeMl: number): number {
+  if (!item.gramm_pro_liter || !item.preis_pro_100g) return 0;
+  const g = item.gramm_pro_liter * (volumeMl / 1000);
+  return Math.round(g * (item.preis_pro_100g / 100) * 10000) / 10000;
+}
+
+// Entspricht 1:1 calcBrewCost() aus src/db/repository.ts (fuer Bruehen: Kosten aus Gramm).
+function calcBrewCost(item: InventoryRow, teaAmountG: number): number {
+  if (item.kind === "loose_tea" && item.preis_pro_100g) {
+    return Math.round(teaAmountG * (item.preis_pro_100g / 100) * 100) / 100;
+  }
+  return 0;
 }
 
 Deno.serve(async (req) => {
@@ -100,10 +113,11 @@ Deno.serve(async (req) => {
   const now = new Date();
 
   // ---------------------------------------------------------------
-  // Trinken: normaler Getraenke-Log-Eintrag, 250ml, kein Timer.
-  // Selbe Struktur wie ein manuell in der App geloggtes DrinkEvent
-  // (siehe createDrinkEvent in src/db/repository.ts) - stock_adjustment_mode
-  // bleibt "none", genau wie beim manuellen Trinken ohne Brew-Batch.
+  // Trinken: normaler Getraenke-Log-Eintrag in drink_events, 250ml,
+  // kein Timer. Selbe Struktur wie ein manuell in der App geloggtes
+  // DrinkEvent (siehe createDrinkEvent in src/db/repository.ts) -
+  // stock_adjustment_mode bleibt "none", genau wie beim manuellen
+  // Trinken ohne Brew-Batch (kein Bestandsabzug).
   // ---------------------------------------------------------------
   if (action === "drink") {
     const row = {
@@ -119,7 +133,7 @@ Deno.serve(async (req) => {
       source_type: "ios_shortcut",
       stock_adjustment_mode: "none",
       brew_batch_id: null,
-      note: "iOS Shortcut - Sunflower",
+      note: "ios_shortcut",
     };
 
     const { error } = await supabase.from("drink_events").insert(row);
@@ -132,46 +146,48 @@ Deno.serve(async (req) => {
   }
 
   // ---------------------------------------------------------------
-  // Bruehen: startet SOFORT (keine Planung fuer spaeter). Genutzt wird
-  // prepared_brews mit status "brewing" (v0.16.0-Migration erweitert den
-  // bestehenden CHECK um diesen Wert). "brewing" != "prepared": Dashboard.tsx
-  // filtert seine "geplante Bruehungen"-Liste weiterhin explizit auf
-  // status === "prepared", Shortcut-Bruehungen tauchen dort also NICHT auf.
-  // Der Nutzer bestaetigt/finalisiert wie gewohnt spaeter in der App.
+  // Bruehen: schreibt DIREKT in brew_events (nicht prepared_brews - das
+  // gibt es in der Live-DB nicht, und fachlich passt es ohnehin nicht:
+  // der Shortcut startet die Bruehung sofort, keine Planung fuer spaeter).
+  // category ist bei brew_events IMMER "bruehung" (fixer Literal-Typ,
+  // siehe Brew in src/types.ts und AddBrewModal.tsx:92) - anders als bei
+  // drink_events ist das KEIN DrinkCategory-Wert wie "loser_tee".
+  //
+  // Zeitpunkt bewusst serverseitig (now()), keine Client-Uebernahme.
+  // Kein source-Feld in brew_events -> Herkunft steht in `note`.
+  // Kein Bestandsabzug hier (anders als createBrew() im Client) - das
+  // wuerde die lokale FIFO-Lot-Logik (inventoryLots) server-seitig
+  // duplizieren muessen; bewusst v0-Nichtziel, siehe Doku/Report.
+  // sync_status wird bewusst NICHT gesetzt: src/lib/sync.ts entfernt
+  // dieses Feld beim Push explizit aus dem Payload, die App setzt es
+  // remote also nie selbst - hier also keine eigene Konvention erfinden.
   // ---------------------------------------------------------------
   const amount = typeof body.amount_g === "number" ? body.amount_g : Number(body.amount_g);
   if (!Number.isFinite(amount) || amount <= 0 || amount >= 100) {
     return json({ ok: false, message: "amount_g muss > 0 und < 100 sein." }, 400);
   }
 
-  const parsedStartedAt = typeof body.started_at === "string" ? new Date(body.started_at) : null;
-  const startedAt = parsedStartedAt && !isNaN(parsedStartedAt.getTime()) ? parsedStartedAt : now;
-  const dueAt = new Date(startedAt.getTime() + BREW_DURATION_SECONDS * 1000);
-
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const plannedForDate = `${startedAt.getFullYear()}-${pad(startedAt.getMonth() + 1)}-${pad(startedAt.getDate())}`;
-  const plannedForTime = `${pad(startedAt.getHours())}:${pad(startedAt.getMinutes())}`;
+  const volumeMl = inv?.tassengroesse_ml ?? DEFAULT_BREW_VOLUME_ML;
 
   const row = {
-    id: makeId("PB"),
+    id: makeId("BR"),
     user_id: userId,
-    inventory_item_id: inv?.id ?? null,
-    name_snapshot: TEA_NAME,
-    kind_snapshot: inv?.kind ?? "loose_tea",
-    color_snapshot: inv?.color ?? "#5B8BD9",
+    time: now.toISOString(),
+    category: "bruehung",
+    name: TEA_NAME,
+    item_id: inv?.id ?? null,
+    volume_ml: volumeMl,
     tea_amount_g: amount,
-    volume_ml: 0,
-    prepared_at: startedAt.toISOString(),
-    planned_for_date: plannedForDate,
-    planned_for_time: plannedForTime,
-    status: "brewing",
-    due_at: dueAt.toISOString(),
-    duration_seconds: BREW_DURATION_SECONDS,
-    source: "ios_shortcut",
-    note: "iOS Shortcut - sofort gestartet, Ziehzeit 210s",
+    water_temp_c: DEFAULT_WATER_TEMP_C,
+    steep_time_s: BREW_DURATION_SECONDS,
+    step_time_text: BREW_STEEP_TIME_TEXT,
+    cost_eur: inv ? calcBrewCost(inv, amount) : 0,
+    color: inv?.color ?? "#5B8BD9",
+    note: "ios_shortcut",
+    deleted_at: null,
   };
 
-  const { error } = await supabase.from("prepared_brews").insert(row);
+  const { error } = await supabase.from("brew_events").insert(row);
   if (error) return json({ ok: false, message: "DB-Fehler: " + error.message }, 500);
 
   return json(
@@ -181,8 +197,7 @@ Deno.serve(async (req) => {
       tea_name: TEA_NAME,
       amount_g: amount,
       duration_seconds: BREW_DURATION_SECONDS,
-      started_at: row.prepared_at,
-      due_at: row.due_at,
+      started_at: row.time,
     },
     201
   );
