@@ -17,9 +17,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const TEA_NAME = "Sunflower";
 const DRINK_VOLUME_ML = 250;
 const BREW_DURATION_SECONDS = 210;
-const BREW_STEEP_TIME_TEXT = "03:30";
 const DEFAULT_BREW_VOLUME_ML = 250; // kein klarer Standard vorhanden - siehe Doku
-const DEFAULT_WATER_TEMP_C = 80; // Konvention aus AddBrewModal.tsx (Default fuer losen Tee)
 
 function makeId(prefix: string): string {
   const d = new Date();
@@ -165,6 +163,13 @@ Deno.serve(async (req) => {
   // sync_status wird bewusst NICHT gesetzt: src/lib/sync.ts entfernt
   // dieses Feld beim Push explizit aus dem Payload, die App setzt es
   // remote also nie selbst - hier also keine eigene Konvention erfinden.
+  //
+  // Live-Schema-Korrektur: `step_time_text` existiert live NICHT (per
+  // echtem Insert-Fehler bestaetigt, obwohl es vorher als vorhanden
+  // gemeldet wurde) - komplett entfernt, keine Textrepraesentation der
+  // Ziehzeit fuer v0. `steep_time_s = 210` reicht. `water_temp_c` war
+  // ein reines Komfortfeld ohne Anforderung aus dem Spec - ebenfalls
+  // entfernt statt ungeprueft weiter mitzuschreiben.
   // ---------------------------------------------------------------
   const amount = typeof body.amount_g === "number" ? body.amount_g : Number(body.amount_g);
   if (!Number.isFinite(amount) || amount <= 0 || amount >= 100) {
@@ -182,13 +187,10 @@ Deno.serve(async (req) => {
     item_id: inv?.id ?? null,
     volume_ml: volumeMl,
     tea_amount_g: amount,
-    water_temp_c: DEFAULT_WATER_TEMP_C,
     steep_time_s: BREW_DURATION_SECONDS,
-    step_time_text: BREW_STEEP_TIME_TEXT,
     cost_eur: inv ? calcBrewCost(inv, amount) : 0,
     color: inv?.color ?? "#5B8BD9",
     note: "ios_shortcut",
-    deleted_at: null,
   };
 
   const { error } = await supabase.from("brew_events").insert(row);
