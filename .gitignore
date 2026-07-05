@@ -11,3 +11,9 @@ tsconfig.tsbuildinfo
 .DS_Store
 *.suo
 *.user
+
+# Lokale Experimente (iOS Shortcuts, Webhook-Notizen, Testpayloads)
+_local/
+
+# Supabase Edge Function Secrets (nur .env.example darf committed werden)
+supabase/functions/**/.env
