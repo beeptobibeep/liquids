@@ -17,3 +17,6 @@ _local/
 
 # Supabase Edge Function Secrets (nur .env.example darf committed werden)
 supabase/functions/**/.env
+
+# Supabase CLI lokaler Cache (Projekt-Ref, Versions-Infos - vom `supabase`-CLI erzeugt)
+supabase/.temp/
