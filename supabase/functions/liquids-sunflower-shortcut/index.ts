@@ -114,10 +114,17 @@ Deno.serve(async (req) => {
 
   // ---------------------------------------------------------------
   // Trinken: normaler Getraenke-Log-Eintrag in drink_events, 250ml,
-  // kein Timer. Selbe Struktur wie ein manuell in der App geloggtes
-  // DrinkEvent (siehe createDrinkEvent in src/db/repository.ts) -
-  // stock_adjustment_mode bleibt "none", genau wie beim manuellen
-  // Trinken ohne Brew-Batch (kein Bestandsabzug).
+  // kein Timer.
+  //
+  // Nur die Basisspalten schreiben, die sicher in der Live-Tabelle
+  // existieren. stock_adjustment_mode/source_type/brew_batch_id sind
+  // alle in derselben additiven Migration (v0.15.1) hinzugekommen wie
+  // die bestaetigt fehlende Spalte brew_batch_id - vermutlich wurde
+  // dieser Migrationsteil live nie angewendet, also auch diese beiden
+  // NICHT schreiben (gleiche Herkunft, gleiches Risiko). Herkunft steht
+  // stattdessen in `note`, wie schon bei brew_events gehandhabt.
+  // Kein Bestandsabzug hier (kein stock_adjustment_mode moeglich/noetig
+  // fuer v0 - entspricht ohnehin dem Default-Verhalten "none").
   // ---------------------------------------------------------------
   if (action === "drink") {
     const row = {
@@ -130,9 +137,6 @@ Deno.serve(async (req) => {
       volume_ml: DRINK_VOLUME_ML,
       cost_eur: inv ? calcLooseTeaCost(inv, DRINK_VOLUME_ML) : 0,
       color: inv?.color ?? "#5B8BD9",
-      source_type: "ios_shortcut",
-      stock_adjustment_mode: "none",
-      brew_batch_id: null,
       note: "ios_shortcut",
     };
 
